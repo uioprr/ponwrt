@@ -1,5 +1,5 @@
 name: Release PonWrt
-run-name: Release PonWrt ${{ inputs.tag || github.run_id }}
+run-name: Release PonWrt ${{ inputs.tag == '' && 'auto' || inputs.tag }}
 
 on:
   workflow_dispatch:
