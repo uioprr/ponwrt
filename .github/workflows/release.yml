@@ -1,12 +1,12 @@
 name: Release PonWrt
-run-name: Release PonWrt ${{ inputs.tag == '' && 'auto' || inputs.tag }}
+run-name: Release PonWrt ${{ inputs.tag }}
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag / 固件版本号（留空则自动用构建当天日期 YYYYMMDD，例如 20261202）'
-        required: false
+        description: 'Release tag / 固件版本号（填构建当天日期 YYYYMMDD，例如 20261202；该值同时作为 run 标题与固件版本号）'
+        required: true
         default: ''
         type: string
       prerelease:
@@ -122,17 +122,24 @@ jobs:
 
       - name: Pack ${{ matrix.target }}
         run: |
+          set -euo pipefail
           mkdir -p release
           src=$(ls -1 "bin/targets/airoha/${{ matrix.target }}/"*"${{ matrix.device }}-squashfs-sysupgrade.itb" | head -n 1)
           test -n "$src"
-          cp -v "$src" release/
-          ls -l release/
+          base=$(basename "$src")
+          name="${base/openwrt-/ponwrt-}"
+          cp -v "$src" "release/$name"
+          cd release
+          # 高压缩比 zip：zip 内存放原 itb 文件名，解压即得可直接刷机的 itb
+          7z a -tzip -mx=9 -mmt=on -bso0 -bsp0 "${name%.itb}.zip" "$name"
+          rm -f "$name"
+          ls -l
 
       - name: Upload ${{ matrix.target }}
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.device }}
-          path: release/*.itb
+          path: release/*.zip
           if-no-files-found: error
           retention-days: 7
 
@@ -155,7 +162,7 @@ jobs:
         working-directory: release
         run: |
           ls -l
-          sha256sum *.itb > sha256sums
+          sha256sum *.zip > sha256sums
 
       - name: Publish GitHub release
         env:
@@ -164,12 +171,12 @@ jobs:
           PRERELEASE: ${{ inputs.prerelease }}
         run: |
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" release/*.itb release/sha256sums \
+            gh release upload "$RELEASE_TAG" release/*.zip release/sha256sums \
               --repo "$GITHUB_REPOSITORY" --clobber
           else
             args=(
               "$RELEASE_TAG"
-              release/*.itb
+              release/*.zip
               release/sha256sums
               --repo "$GITHUB_REPOSITORY"
               --target "$GITHUB_SHA"
