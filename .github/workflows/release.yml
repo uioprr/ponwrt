@@ -129,17 +129,13 @@ jobs:
           base=$(basename "$src")
           name="${base/openwrt-/ponwrt-}"
           cp -v "$src" "release/$name"
-          cd release
-          # 高压缩比 zip：zip 内存放原 itb 文件名，解压即得可直接刷机的 itb
-          7z a -tzip -mx=9 -mmt=on -bso0 -bsp0 "${name%.itb}.zip" "$name"
-          rm -f "$name"
-          ls -l
+          ls -l release
 
       - name: Upload ${{ matrix.target }}
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.device }}
-          path: release/*.zip
+          path: release/*.itb
           if-no-files-found: error
           retention-days: 7
 
@@ -162,7 +158,7 @@ jobs:
         working-directory: release
         run: |
           ls -l
-          sha256sum *.zip > sha256sums
+          sha256sum *.itb > sha256sums
 
       - name: Publish GitHub release
         env:
@@ -171,12 +167,12 @@ jobs:
           PRERELEASE: ${{ inputs.prerelease }}
         run: |
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" release/*.zip release/sha256sums \
+            gh release upload "$RELEASE_TAG" release/*.itb release/sha256sums \
               --repo "$GITHUB_REPOSITORY" --clobber
           else
             args=(
               "$RELEASE_TAG"
-              release/*.zip
+              release/*.itb
               release/sha256sums
               --repo "$GITHUB_REPOSITORY"
               --target "$GITHUB_SHA"
