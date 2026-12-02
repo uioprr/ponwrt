@@ -1,12 +1,11 @@
 name: Release PonWrt
-run-name: Release PonWrt ${{ inputs.tag }}
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag / 固件版本号（填构建当天日期 YYYYMMDD，例如 20261202；该值同时作为 run 标题与固件版本号）'
-        required: true
+        description: 'Release tag / 固件版本号（留空则自动用构建当天日期 YYYYMMDD，例如 20261202；该值仅作为固件版本与 release tag）'
+        required: false
         default: ''
         type: string
       prerelease:
