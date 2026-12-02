@@ -1,12 +1,13 @@
 name: Release PonWrt
-run-name: Release PonWrt ${{ inputs.tag }}
+run-name: Release PonWrt ${{ inputs.tag || github.run_id }}
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag
-        required: true
+        description: 'Release tag / 固件版本号（留空则自动用构建当天日期 YYYYMMDD，例如 20261202）'
+        required: false
+        default: ''
         type: string
       prerelease:
         description: Mark as prerelease
@@ -18,24 +19,40 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ inputs.tag }}
+  group: release-${{ inputs.tag || github.run_id }}
   cancel-in-progress: false
 
 jobs:
   build:
-    name: Build ${{ matrix.target }}
+    name: Build ${{ matrix.device }}
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     environment: release
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
     strategy:
       fail-fast: false
       matrix:
-        target:
-          - an7581
-          - an7583
+        include:
+          - target: an7581
+            device: nokia_xg-040g-tf-ubi
+          - target: an7583
+            device: nokia_xg-040g-mf-ubi
 
     steps:
       - uses: actions/checkout@v6
+
+      - name: Resolve version
+        id: ver
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          V="$INPUT_TAG"
+          if [ -z "$V" ]; then
+            V="$(TZ=Asia/Shanghai date +%Y%m%d)"
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "Build version: $V"
 
       - name: Free build space
         run: |
@@ -81,6 +98,15 @@ jobs:
             openssl ec -in private-key.pem -pubout -out public-key.pem
           fi
 
+      - name: Set firmware version
+        env:
+          BUILD_VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          # 追加在 include/version.mk 末尾，覆盖前面的默认 SNAPSHOT 赋值
+          printf '\n# CI: 固件版本号取自 release tag / 构建日期\nVERSION_NUMBER:=%s\nVERSION_CODE:=%s\n' \
+            "$BUILD_VERSION" "$BUILD_VERSION" >> include/version.mk
+          tail -n 4 include/version.mk
+
       - name: Configure ${{ matrix.target }}
         run: |
           ./scripts/kconfig.pl + \
@@ -96,15 +122,17 @@ jobs:
 
       - name: Pack ${{ matrix.target }}
         run: |
-          mkdir release
-          tar --zstd -cf "release/ponwrt-${{ matrix.target }}.tar.zst" \
-            -C bin/targets/airoha "${{ matrix.target }}"
+          mkdir -p release
+          src=$(ls -1 "bin/targets/airoha/${{ matrix.target }}/"*"${{ matrix.device }}-squashfs-sysupgrade.itb" | head -n 1)
+          test -n "$src"
+          cp -v "$src" release/
+          ls -l release/
 
       - name: Upload ${{ matrix.target }}
         uses: actions/upload-artifact@v4
         with:
-          name: ponwrt-${{ matrix.target }}
-          path: release/*.tar.zst
+          name: ${{ matrix.device }}
+          path: release/*.itb
           if-no-files-found: error
           retention-days: 7
 
@@ -116,33 +144,40 @@ jobs:
       contents: write
 
     steps:
-      - name: Download firmware archives
+      - name: Download firmware images
         uses: actions/download-artifact@v4
         with:
-          pattern: ponwrt-*
+          pattern: nokia_*
           path: release
           merge-multiple: true
 
       - name: Create checksums
         working-directory: release
-        run: sha256sum *.tar.zst > sha256sums
+        run: |
+          ls -l
+          sha256sum *.itb > sha256sums
 
-      - name: Create GitHub release
+      - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_TAG: ${{ needs.build.outputs.version }}
           PRERELEASE: ${{ inputs.prerelease }}
         run: |
-          args=(
-            "$RELEASE_TAG"
-            release/*.tar.zst
-            release/sha256sums
-            --repo "$GITHUB_REPOSITORY"
-            --target "$GITHUB_SHA"
-            --title "PonWrt $RELEASE_TAG"
-            --generate-notes
-          )
-          if [ "$PRERELEASE" = true ]; then
-            args+=(--prerelease)
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release/*.itb release/sha256sums \
+              --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            args=(
+              "$RELEASE_TAG"
+              release/*.itb
+              release/sha256sums
+              --repo "$GITHUB_REPOSITORY"
+              --target "$GITHUB_SHA"
+              --title "PonWrt $RELEASE_TAG"
+              --generate-notes
+            )
+            if [ "$PRERELEASE" = "true" ]; then
+              args+=(--prerelease)
+            fi
+            gh release create "${args[@]}"
           fi
-          gh release create "${args[@]}"
