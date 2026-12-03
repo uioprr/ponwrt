@@ -1,0 +1,19 @@
+#!/bin/sh
+chmod +x /etc/init.d/AdGuardHome
+
+# PonWrt: 本包接管 AdGuardHome 服务，禁用 core 包自带的 procd init，避免双实例
+[ -x /etc/init.d/adguardhome ] && /etc/init.d/adguardhome disable
+mkdir -p /var/lib/adguardhome /etc/adguardhome
+
+uci -q batch <<-EOF >/dev/null 2>&1
+	delete ucitrack.@AdGuardHome[-1]
+	add ucitrack AdGuardHome
+	set ucitrack.@AdGuardHome[-1].init=AdGuardHome
+	commit ucitrack
+EOF
+
+# Remove the former menu and both Lua and ucode menu caches.
+rm -f /usr/share/luci/menu.d/luci-app-adguardhome-js.json
+rm -f /tmp/luci-indexcache /tmp/luci-indexcache.*
+rm -f /tmp/luci-modulecache/*
+exit 0

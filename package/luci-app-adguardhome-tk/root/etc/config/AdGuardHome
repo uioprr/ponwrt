@@ -1,0 +1,12 @@
+
+config AdGuardHome 'AdGuardHome'
+	option enabled '0'
+	option httpport '3000'
+	option redirect 'none'
+	# PonWrt: 复用 package/net/adguardhome 的 AGH 1.0.0 核心与配置路径
+	option configpath '/etc/adguardhome/adguardhome.yaml'
+	option workdir '/var/lib/adguardhome'
+	option logfile '/tmp/AdGuardHome.log'
+	option verbose '0'
+	option binpath '/usr/bin/AdGuardHome'
+	list wan_ifname 'eth0'
