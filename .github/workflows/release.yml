@@ -133,7 +133,7 @@ jobs:
       - name: Upload ${{ matrix.target }}
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.device }}
+          name: ${{ matrix.device }}-${{ steps.ver.outputs.version }}
           path: release/*.itb
           if-no-files-found: error
           retention-days: 7
@@ -175,7 +175,7 @@ jobs:
               release/sha256sums
               --repo "$GITHUB_REPOSITORY"
               --target "$GITHUB_SHA"
-              --title "PonWrt $RELEASE_TAG"
+              --title "PonWrt AN7581/AN7583 $RELEASE_TAG"
               --generate-notes
             )
             if [ "$PRERELEASE" = "true" ]; then
