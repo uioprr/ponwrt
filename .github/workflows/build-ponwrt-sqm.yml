@@ -1,0 +1,206 @@
+name: Build PonWrt + SQM
+
+# 用途：在 PonWrt（Nokia XG-040G-MF / AN7583）基线上叠加 SQM 流控栈并编译验证。
+# 背景：ZWRT 的 NPU Smart SQM v5 是 ZX279133 NPU 专属实现（@TARGET_zte_zx279133 +
+# /dev/zx279133-ctl ioctl + 内核 UAPI zte_npu_ctl.h），无法在 Airoha 目标上编译；
+# 本工作流改为编译通用 SQM 栈：
+#   - sqm-scripts + luci-app-sqm（CAKE / fq_codel 软件整形）
+#   - qosify + luci-app-qosify（eBPF + DSCP，按域名/端口做应用级分类）
+# 产出：sysupgrade.itb + 预发布 Release（tag 默认 <日期>-sqm，不覆盖正式版）。
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '版本号 / release tag（留空则用 <构建日期>-sqm）'
+        required: false
+        default: ''
+        type: string
+      publish:
+        description: '构建成功后发布 Release'
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ponwrt-sqm-${{ inputs.tag || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build an7583 + SQM
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    environment: release
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Resolve version
+        id: ver
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          V="$INPUT_TAG"
+          if [ -z "$V" ]; then
+            V="$(TZ=Asia/Shanghai date +%Y%m%d)-sqm"
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "Build version: $V"
+
+      - name: Free build space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost
+          sudo apt-get clean
+
+      - name: Install build dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler flex gawk \
+            gettext git g++-multilib gcc-multilib gperf help2man intltool \
+            libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev \
+            libmpfr-dev libncurses-dev libpython3-dev libreadline-dev libssl-dev \
+            libtool libyaml-dev lld llvm ninja-build p7zip-full patch pkgconf \
+            python3 python3-docutils python3-pip python3-ply python3-pyelftools \
+            qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo \
+            uglifyjs unzip wget xmlto xxd zlib1g-dev zstd
+
+      - name: Cache downloads
+        uses: actions/cache@v4
+        with:
+          path: dl
+          key: ponwrt-sqm-dl-an7583-${{ hashFiles('feeds.conf.default', 'configs/*.config') }}
+          restore-keys: |
+            ponwrt-sqm-dl-an7583-
+            ponwrt-dl-an7583-
+
+      - name: Install feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Check SQM packages present
+        run: |
+          set -euo pipefail
+          fail=0
+          for p in sqm-scripts qosify luci-app-sqm luci-app-qosify; do
+            if [ -d "package/feeds/packages/$p" ] || [ -d "package/feeds/luci/$p" ] || \
+               [ -d "package/network/config/$p" ] || [ -d "package/$p" ]; then
+              echo "OK  $p"
+            else
+              echo "MISSING  $p" >&2
+              fail=1
+            fi
+          done
+          exit "$fail"
+
+      - name: Load repository signing key
+        env:
+          PONWRT_APK_PRIVATE_KEY: ${{ secrets.PONWRT_APK_PRIVATE_KEY }}
+        run: |
+          if [ -n "$PONWRT_APK_PRIVATE_KEY" ]; then
+            umask 077
+            printf '%s\n' "$PONWRT_APK_PRIVATE_KEY" > private-key.pem
+            openssl ec -in private-key.pem -pubout -out public-key.pem
+          fi
+
+      - name: Set firmware version
+        env:
+          BUILD_VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          printf '\n# CI: 固件版本号取自 release tag / 构建日期\nVERSION_NUMBER:=%s\nVERSION_CODE:=%s\n' \
+            "$BUILD_VERSION" "$BUILD_VERSION" >> include/version.mk
+          tail -n 4 include/version.mk
+
+      - name: Configure an7583 + SQM
+        run: |
+          ./scripts/kconfig.pl + \
+            configs/an7583.config + \
+            configs/release.config \
+            configs/sqm.config > .config
+          make defconfig
+          echo "--- SQM symbols ---"
+          grep -E '^CONFIG_PACKAGE_(sqm-scripts|luci-app-sqm|qosify|luci-app-qosify|kmod-sched-(cake|bpf|flower|core)|kmod-ifb)' .config | sort
+
+      - name: Download sources
+        run: make download -j"$(nproc)"
+
+      - name: Build an7583
+        run: |
+          # 首次并行偶发 host 工具竞态（如 tools/quilt），失败后完整重试一次即可
+          make -j"$(nproc)" || make -j"$(nproc)"
+
+      - name: Verify SQM in manifest
+        run: |
+          set -euo pipefail
+          m=$(ls bin/targets/airoha/an7583/*.manifest | head -n 1)
+          echo "manifest: $m"
+          grep -E '^(sqm-scripts|qosify|luci-app-sqm|luci-app-qosify|kmod-sched-cake|kmod-sched-bpf|kmod-sched-flower|kmod-ifb|tc-tiny)' "$m" | sort
+          for p in sqm-scripts qosify luci-app-sqm luci-app-qosify kmod-sched-cake; do
+            grep -q "^$p " "$m" || { echo "missing $p" >&2; exit 1; }
+          done
+
+      - name: Pack an7583
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          src=$(ls -1 bin/targets/airoha/an7583/*nokia_xg-040g-mf-ubi-squashfs-sysupgrade.itb | head -n 1)
+          test -n "$src"
+          base=$(basename "$src")
+          name="${base/openwrt-/ponwrt-sqm-}"
+          cp -v "$src" "release/$name"
+          ( cd release && sha256sum *.itb > sha256sums.txt )
+          ls -l release
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ponwrt-sqm-an7583-${{ steps.ver.outputs.version }}
+          path: release/*
+          if-no-files-found: error
+          retention-days: 7
+
+  release-job:
+    name: Publish release
+    needs: build
+    if: ${{ inputs.publish }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: ponwrt-sqm-an7583-${{ needs.build.outputs.version }}
+          path: release
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          ls -l release
+          body=$(printf '%s\n' \
+            'PonWrt SQM 试验版（Airoha AN7583 / Nokia XG-040G-MF）' \
+            '' \
+            '包含：sqm-scripts + luci-app-sqm（CAKE）、qosify + luci-app-qosify（eBPF/DSCP 分类）。' \
+            '不含 ZWRT 的 NPU Smart SQM v5：其后端绑定 ZX279133 NPU（/dev/zx279133-ctl ioctl），Airoha 目标无法编译。' \
+            '' \
+            '使用注意：与 nftables flow offload（PPE 硬件转发）互斥。启用 SQM/qosify 前请在 LuCI 关闭 flow offloading，' \
+            '否则被硬件接管的流量绕过 CAKE，整形不生效。')
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$RELEASE_TAG" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "PonWrt + SQM $RELEASE_TAG" --notes "$body" --prerelease
+          fi
