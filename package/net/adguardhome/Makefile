@@ -25,10 +25,10 @@ PKG_LICENSE_FILES:=LICENSE.txt
 PKG_CPE_ID:=cpe:/a:adguard:adguardhome
 PKG_MAINTAINER:=uioprr
 
-# 官方预编译包只有 linux_arm64（= aarch64），其它架构直接报错，避免编出跑不起来的固件
-ifneq ($(ARCH),aarch64)
-  $(error package/net/adguardhome: prebuilt AdGuard Home binary is aarch64-only, got ARCH=$(ARCH))
-endif
+# 注意：不能在这里用 $(error) 检查 ARCH —— 构建系统的元数据扫描阶段（scan.mk 的
+# DUMP=1）里 ARCH 还是空的，一旦在解析期报错，整个包会从 packageinfo 里消失，
+# kconfig 里的 CONFIG_PACKAGE_adguardhome 就会被静默丢掉（第一次构建踩过）。
+# 架构校验放在 install 阶段，那时 ARCH 已确定。
 
 include $(INCLUDE_DIR)/package.mk
 
@@ -52,6 +52,7 @@ define Build/Prepare
 endef
 
 define Package/adguardhome/install
+	[ "$(ARCH)" = "aarch64" ] || { echo "adguardhome: prebuilt binary is aarch64-only, got ARCH=$(ARCH)"; exit 1; }
 	$(INSTALL_DIR) $(1)/usr/bin
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/AdGuardHome/AdGuardHome $(1)/usr/bin/AdGuardHome
 	$(INSTALL_DIR) $(1)/usr/share/licenses/adguardhome
