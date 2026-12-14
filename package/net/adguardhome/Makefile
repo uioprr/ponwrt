@@ -53,8 +53,8 @@ endef
 
 define Package/adguardhome/install
 	[ "$(ARCH)" = "aarch64" ] || { echo "adguardhome: prebuilt binary is aarch64-only, got ARCH=$(ARCH)"; exit 1; }
-	$(INSTALL_DIR) $(1)/usr/bin
-	$(INSTALL_BIN) $(PKG_BUILD_DIR)/AdGuardHome/AdGuardHome $(1)/usr/bin/AdGuardHome
+	$(INSTALL_DIR) $(1)/usr/bin/AdGuardHome
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/AdGuardHome/AdGuardHome $(1)/usr/bin/AdGuardHome/AdGuardHome
 	$(INSTALL_DIR) $(1)/usr/share/licenses/adguardhome
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/AdGuardHome/LICENSE.txt $(1)/usr/share/licenses/adguardhome/LICENSE.txt
 endef

@@ -24,7 +24,7 @@ config adguardhome_lite 'main'
 	option webaddr '0.0.0.0'
 
 	# 内核安装位置；/tmp 为内存临时位置，重启后会丢失，需要重新安装
-	option binpath '/usr/bin/AdGuardHome'
+	option binpath '/usr/bin/AdGuardHome/AdGuardHome'
 
 	# AdGuard Home 主配置文件
 	option config '/etc/AdGuardHome.yaml'
