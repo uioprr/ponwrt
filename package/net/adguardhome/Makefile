@@ -1,93 +1,61 @@
+#
+# AdGuard Home 核心二进制（官方预编译 aarch64 版本）
+#
+# 本机（Airoha AN7581/AN7583）为 aarch64，官方 linux_arm64 包是静态链接的 Go
+# 二进制，在 musl 上可直接运行。此处只安装 /usr/bin/AdGuardHome 本体，不再安装
+# init.d / uci 配置 / sysctl —— 服务的配置、启停、DNS 接管与内核升级全部交给
+# luci-app-adguardhome-lite（Ozero-top/luci-app-adguardhome-lite）管理，避免两套
+# init 脚本同时抢占 53 端口。
+#
 # SPDX-License-Identifier: GPL-2.0-only
 
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=adguardhome
-PKG_VERSION:=1.0.0
+PKG_VERSION:=1.0.2
 PKG_RELEASE:=1
 
-PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
-PKG_SOURCE_URL:=https://codeload.github.com/AdguardTeam/AdGuardHome/tar.gz/v$(PKG_VERSION)?
-PKG_HASH:=fb7b67a40bcd81063cf0f7fbc5c27cd5ae71cc6434a4b5342885ebb3e51586d6
-PKG_BUILD_DIR:=$(BUILD_DIR)/AdGuardHome-$(PKG_VERSION)
-
-FRONTEND_DEST:=$(PKG_NAME)-frontend-$(PKG_VERSION).tar.gz
-FRONTEND_URL:=https://github.com/AdguardTeam/AdGuardHome/releases/download/v$(PKG_VERSION)/
-FRONTEND_HASH:=70537426c7438ccce1f0997843676042bd01a7fa09cd5cd1a464bcb9e65152c5
+PKG_SOURCE:=AdGuardHome_linux_arm64.tar.gz
+PKG_SOURCE_URL:=https://github.com/AdguardTeam/AdGuardHome/releases/download/v$(PKG_VERSION)
+PKG_HASH:=811d8c8a0ef66cc2950b98b0becf62d2f065b0306d2d8b5fba4f60c763ea0835
+PKG_BUILD_DIR:=$(BUILD_DIR)/$(PKG_NAME)-$(PKG_VERSION)
 
 PKG_LICENSE:=GPL-3.0-only
 PKG_LICENSE_FILES:=LICENSE.txt
 PKG_CPE_ID:=cpe:/a:adguard:adguardhome
-PKG_MAINTAINER:=George Sapkin <george@sapk.in>
+PKG_MAINTAINER:=uioprr
 
-PKG_BUILD_DEPENDS:=golang/host
-PKG_BUILD_PARALLEL:=1
-PKG_BUILD_FLAGS:=no-mips16
-
-GO_PKG:=github.com/AdguardTeam/AdGuardHome
-GO_PKG_BUILD_PKG:=github.com/AdguardTeam/AdGuardHome
-
-AGH_VERSION_PKG:=github.com/AdguardTeam/AdGuardHome/internal/version
-GO_PKG_LDFLAGS_X:=$(AGH_VERSION_PKG).channel=release \
-  $(AGH_VERSION_PKG).committime=$(SOURCE_DATE_EPOCH) \
-  $(AGH_VERSION_PKG).goarm=$(GO_ARM) \
-  $(AGH_VERSION_PKG).gomips=$(GO_MIPS) \
-  $(AGH_VERSION_PKG).version=$(PKG_VERSION)
+# 官方预编译包只有 linux_arm64（= aarch64），其它架构直接报错，避免编出跑不起来的固件
+ifneq ($(ARCH),aarch64)
+  $(error package/net/adguardhome: prebuilt AdGuard Home binary is aarch64-only, got ARCH=$(ARCH))
+endif
 
 include $(INCLUDE_DIR)/package.mk
-# 本包位于 core package 树（非 feeds），需用绝对路径引用 golang 框架
-include $(TOPDIR)/feeds/packages/lang/golang/golang-package.mk
 
 define Package/adguardhome
   SECTION:=net
   CATEGORY:=Network
-  TITLE:=Network-wide ads and trackers blocking DNS server
+  TITLE:=AdGuard Home core (prebuilt aarch64 binary, managed by luci-app-adguardhome-lite)
   URL:=https://github.com/AdguardTeam/AdGuardHome
-  DEPENDS:=$(GO_ARCH_DEPENDS) +ca-bundle
-  USERID:=adguardhome=853:adguardhome=853
-endef
-
-define Package/adguardhome/conffiles
-/etc/adguardhome/adguardhome.yaml
-/etc/config/adguardhome
+  DEPENDS:=+ca-bundle
 endef
 
 define Package/adguardhome/description
-  Free and open source, powerful network-wide ads and trackers blocking DNS
-  server.
-endef
-
-define Download/adguardhome-frontend
-  URL:=$(FRONTEND_URL)
-  URL_FILE:=AdGuardHome_frontend.tar.gz
-  FILE:=$(FRONTEND_DEST)
-  HASH:=$(FRONTEND_HASH)
+  Network-wide ads and trackers blocking DNS server, shipped as the official
+  prebuilt aarch64 binary. No init script or uci config is installed: the
+  luci-app-adguardhome-lite plugin owns the service lifecycle.
 endef
 
 define Build/Prepare
-	$(call Build/Prepare/Default)
-
-	gzip -dc $(DL_DIR)/$(FRONTEND_DEST) | $(HOST_TAR) -C $(PKG_BUILD_DIR)/ $(TAR_OPTIONS)
+	mkdir -p $(PKG_BUILD_DIR)
+	$(TAR) -xzf $(DL_DIR)/$(PKG_SOURCE) -C $(PKG_BUILD_DIR)
 endef
 
 define Package/adguardhome/install
-	$(call GoPackage/Package/Install/Bin,$(1))
-	$(INSTALL_DIR) $(1)/etc/capabilities
-	$(INSTALL_CONF) ./files/adguardhome.json $(1)/etc/capabilities/adguardhome.json
-
-	$(INSTALL_DIR) $(1)/etc/config
-	$(INSTALL_CONF) ./files/adguardhome.conf $(1)/etc/config/adguardhome
-
-	$(INSTALL_DIR) $(1)/etc/init.d
-	$(INSTALL_BIN) ./files/adguardhome.init $(1)/etc/init.d/adguardhome
-
-	$(INSTALL_DIR) $(1)/etc/sysctl.d
-	$(INSTALL_CONF) ./files/adguardhome.sysctl $(1)/etc/sysctl.d/50-adguardhome.conf
-
-	$(INSTALL_DIR) $(1)/etc/uci-defaults
-	$(INSTALL_BIN) ./files/adguardhome.defaults $(1)/etc/uci-defaults/adguardhome
+	$(INSTALL_DIR) $(1)/usr/bin
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/AdGuardHome/AdGuardHome $(1)/usr/bin/AdGuardHome
+	$(INSTALL_DIR) $(1)/usr/share/licenses/adguardhome
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/AdGuardHome/LICENSE.txt $(1)/usr/share/licenses/adguardhome/LICENSE.txt
 endef
 
-$(eval $(call Download,adguardhome-frontend))
-$(eval $(call GoBinPackage,adguardhome))
 $(eval $(call BuildPackage,adguardhome))
