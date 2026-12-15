@@ -51,6 +51,11 @@ define Build/Prepare
 	$(TAR) -xzf $(DL_DIR)/$(PKG_SOURCE) -C $(PKG_BUILD_DIR)
 endef
 
+# 只有预编译二进制，没有 Makefile：默认 Build/Compile 会在解包目录里跑 make 而失败
+# （run 49302321944：No targets specified and no makefile found）
+define Build/Compile
+endef
+
 define Package/adguardhome/install
 	[ "$(ARCH)" = "aarch64" ] || { echo "adguardhome: prebuilt binary is aarch64-only, got ARCH=$(ARCH)"; exit 1; }
 	$(INSTALL_DIR) $(1)/usr/bin/AdGuardHome
