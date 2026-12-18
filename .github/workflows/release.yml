@@ -17,6 +17,13 @@ on:
 permissions:
   contents: read
 
+env:
+  # ccache：OpenWrt 把缓存写在 $(TOPDIR)/.ccache，不是 ccache 4 默认的 ~/.cache/ccache
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_COMPILERCHECK: content
+  CCACHE_SLOPPINESS: file_macro,locale,time_macros
+  CCACHE_MAXSIZE: 2G
+
 concurrency:
   group: release-${{ inputs.tag || github.run_id }}
   cancel-in-progress: false
@@ -82,6 +89,20 @@ jobs:
           restore-keys: |
             ponwrt-dl-${{ matrix.target }}-
 
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ponwrt-ccache-${{ matrix.target }}-${{ hashFiles('configs/*.config', 'feeds.conf.default') }}-${{ github.run_id }}
+          restore-keys: |
+            ponwrt-ccache-${{ matrix.target }}-${{ hashFiles('configs/*.config', 'feeds.conf.default') }}-
+            ponwrt-ccache-${{ matrix.target }}-
+
+      - name: ccache stats (restored)
+        run: |
+          echo "===== ccache 统计（缓存恢复后）====="
+          ccache -s || true
+
       - name: Install feeds
         run: |
           ./scripts/feeds update -a
@@ -112,12 +133,24 @@ jobs:
             "configs/${{ matrix.target }}.config" \
             configs/release.config > .config
           make defconfig
+          echo "===== ccache 配置 ====="
+          grep -E '^CONFIG_(DEVEL|CCACHE)' .config || true
+          if ! grep -q '^CONFIG_CCACHE=y' .config; then
+            echo "::error::CONFIG_CCACHE 未生效，ccache 不会写入缓存"
+            exit 1
+          fi
 
       - name: Download sources
         run: make download -j"$(nproc)"
 
       - name: Build ${{ matrix.target }}
         run: make -j"$(nproc)"
+
+      - name: ccache stats (build finished)
+        if: always()
+        run: |
+          echo "===== ccache 统计（构建结束）====="
+          ccache -s || true
 
       - name: Pack ${{ matrix.target }}
         run: |
