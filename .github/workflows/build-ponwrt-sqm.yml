@@ -88,6 +88,11 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
+      - name: Patch ddns-scripts (sync LuCI registered IP after update)
+        run: |
+          git -C feeds/packages apply "$GITHUB_WORKSPACE/patches/ddns-scripts/0001-dynamic_dns_updater-sync-ipfile.patch"
+          grep -n 'sync registered IP' feeds/packages/net/ddns-scripts/files/usr/lib/ddns/dynamic_dns_updater.sh
+
       - name: Check SQM packages present
         run: |
           set -euo pipefail

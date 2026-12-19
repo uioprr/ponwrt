@@ -1,0 +1,10 @@
+--- a/net/ddns-scripts/files/usr/lib/ddns/dynamic_dns_updater.sh
++++ b/net/ddns-scripts/files/usr/lib/ddns/dynamic_dns_updater.sh
+@@ -349,6 +349,7 @@
+ 		if [ $ERR_LAST -eq 0 ]; then
+ 			get_uptime LAST_TIME		# we send update, so
+ 			echo $LAST_TIME > $UPDFILE	# save LASTTIME to file
++			[ -z "$IPFILE" ] || echo "$CURRENT_IP" > $IPFILE	# sync registered IP for LuCI
+ 			[ "$CURRENT_IP" != "$REGISTERED_IP" ] \
+ 				&& write_log 6 "Update successful - IP '$CURRENT_IP' send" \
+ 				|| write_log 6 "Forced update successful - IP: '$CURRENT_IP' send"
