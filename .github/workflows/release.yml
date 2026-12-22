@@ -144,6 +144,17 @@ jobs:
             echo "::error::CONFIG_CCACHE 未生效，ccache 不会写入缓存"
             exit 1
           fi
+          echo "===== 插件配置硬校验（release.config 每个 CONFIG_PACKAGE_*=y 必须留存在 .config）====="
+          miss=0
+          for sym in $(grep -oE '^CONFIG_PACKAGE_[A-Za-z0-9_.+-]+=y' configs/release.config | cut -d= -f1 | sort -u); do
+            if grep -q "^${sym}=y$" .config; then
+              echo "OK   ${sym#CONFIG_PACKAGE_}"
+            else
+              echo "::error::配置未生效: ${sym#CONFIG_PACKAGE_}"
+              miss=1
+            fi
+          done
+          [ "$miss" -eq 0 ]
 
       - name: Download sources
         run: make download -j"$(nproc)"

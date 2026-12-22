@@ -1,13 +1,18 @@
 #!/bin/sh
 # PonWrt 首次启动：默认开启 nftables flow offload（PPE 硬件转发）
 #
-# 注意：OpenClash 透明代理（TPROXY）与 flow offload 冲突，若已启用 OpenClash 则保持默认关闭。
+# 注意：透明代理（TPROXY）与 flow offload 冲突，若已启用 OpenClash 或 HomeProxy 则保持默认关闭。
 # 手动切换：/usr/sbin/ponwrt-offload on|off|status
 
 [ -f /etc/config/firewall ] || exit 0
 uci -q get firewall.@defaults[0] >/dev/null 2>&1 || exit 0
 
 if [ "$(uci -q get openclash.config.enable)" = "1" ]; then
+	exit 0
+fi
+# HomeProxy：lan_proxy_mode 为 disabled 之外的值即启用透明代理
+HP_MODE="$(uci -q get homeproxy.control.lan_proxy_mode)"
+if [ -n "$HP_MODE" ] && [ "$HP_MODE" != "disabled" ]; then
 	exit 0
 fi
 
