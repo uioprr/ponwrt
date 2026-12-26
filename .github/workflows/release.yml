@@ -192,9 +192,13 @@ jobs:
             echo "::error::无法得到合法的 revision: $REV"; exit 1
           fi
           echo "revision=$REV" >> "$GITHUB_OUTPUT"
-          printf '\n# CI: 固件版本号取自 release tag / 构建日期；REVISION 供 fwupdate 比较版本\nVERSION_NUMBER:=%s\nVERSION_CODE:=%s\nREVISION:=%s\n' \
-            "$BUILD_VERSION" "$BUILD_VERSION" "$REV" >> include/version.mk
-          tail -n 5 include/version.mk
+          printf '\n# CI: 固件版本号取自 release tag / 构建日期\nVERSION_NUMBER:=%s\nVERSION_CODE:=%s\n' \
+            "$BUILD_VERSION" "$BUILD_VERSION" >> include/version.mk
+          # scripts/getver.sh 优先读仓库根的 version 文件（try_version），写它才能真正把
+          # DISTRIB_REVISION 定成 fwupdate 认识的 rN-hash（只改 version.mk 的 REVISION 不生效）
+          printf '%s\n' "$REV" > version
+          echo "version file: $(cat version)"
+          tail -n 4 include/version.mk
 
       - name: Configure ${{ matrix.target }}
         run: |
