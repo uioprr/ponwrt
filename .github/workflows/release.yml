@@ -41,6 +41,7 @@ jobs:
     environment: release
     outputs:
       version: ${{ steps.ver.outputs.version }}
+      revision: ${{ steps.fwver.outputs.revision }}
     strategy:
       fail-fast: false
       matrix:
@@ -176,13 +177,24 @@ jobs:
           fi
 
       - name: Set firmware version
+        id: fwver
         env:
-          BUILD_VERSION: ${{ steps.ver.outputs.version }}
+          BUILD_VERSION: ${{{{ steps.ver.outputs.version }}}}
         run: |
-          # 追加在 include/version.mk 末尾，覆盖前面的默认 SNAPSHOT 赋值
-          printf '\n# CI: 固件版本号取自 release tag / 构建日期\nVERSION_NUMBER:=%s\nVERSION_CODE:=%s\n' \
-            "$BUILD_VERSION" "$BUILD_VERSION" >> include/version.mk
-          tail -n 4 include/version.mk
+          set -euo pipefail
+          # fwupdate 用 revision（r<提交数>-<hash>）判断新旧；浅克隆/缺基提交时 getver.sh 会给出
+          # r0-xxx，这里回退到「全历史提交数-短 hash」，保证单调递增且符合 fwupdate 的格式
+          REV="$(bash scripts/getver.sh 2>/dev/null || true)"
+          if ! printf '%s\n' "$REV" | grep -qE '^r[1-9][0-9]*(\+[0-9]+)?-[0-9a-f]+$'; then
+            REV="r$(git rev-list --count HEAD)-$(git rev-parse --short=10 HEAD)"
+          fi
+          if ! printf '%s\n' "$REV" | grep -qE '^r[1-9][0-9]*(\+[0-9]+)?-[0-9a-f]+$'; then
+            echo "::error::无法得到合法的 revision: $REV"; exit 1
+          fi
+          echo "revision=$REV" >> "$GITHUB_OUTPUT"
+          printf '\n# CI: 固件版本号取自 release tag / 构建日期；REVISION 供 fwupdate 比较版本\nVERSION_NUMBER:=%s\nVERSION_CODE:=%s\nREVISION:=%s\n' \
+            "$BUILD_VERSION" "$BUILD_VERSION" "$REV" >> include/version.mk
+          tail -n 5 include/version.mk
 
       - name: Configure ${{ matrix.target }}
         run: |
@@ -226,9 +238,10 @@ jobs:
           mkdir -p release
           src=$(ls -1 "bin/targets/airoha/${{ matrix.target }}/"*"${{ matrix.device }}-squashfs-sysupgrade.itb" | head -n 1)
           test -n "$src"
-          base=$(basename "$src")
-          name="${base/openwrt-/ponwrt-}"
-          cp -v "$src" "release/$name"
+          # fwupdate 只认 ponwrt-<device>-<revision>-squashfs-sysupgrade.itb（device 取自 board_name 下划线化）
+          rev="${{ steps.fwver.outputs.revision }}"
+          dev="$(printf '%s' "${{ matrix.device }}" | tr '-' '_')"
+          cp -v "$src" "release/ponwrt-${dev}-${rev}-squashfs-sysupgrade.itb"
           ls -l release
 
       - name: Upload ${{ matrix.target }}
