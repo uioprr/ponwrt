@@ -179,7 +179,7 @@ jobs:
       - name: Set firmware version
         id: fwver
         env:
-          BUILD_VERSION: ${{{{ steps.ver.outputs.version }}}}
+          BUILD_VERSION: ${{ steps.ver.outputs.version }}
         run: |
           set -euo pipefail
           # fwupdate 用 revision（r<提交数>-<hash>）判断新旧；浅克隆/缺基提交时 getver.sh 会给出
