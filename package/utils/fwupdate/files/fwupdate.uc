@@ -4,12 +4,15 @@
 // Look for a newer firmware among the GitHub releases of this build and
 // install it.
 //
-// Match ponwrt-<device>-<revision>-squashfs-sysupgrade.itb only.
-// The number after the "r" counts the commits of the tree, so a larger number
-// is a newer firmware; the tag and the title of the release are free text.
+// Releases are scanned for an image built for this device, whose name is
+// exactly ponwrt-<device>-<revision>-squashfs-sysupgrade.itb, for example
+// ponwrt-nokia_xg_040g_mf_ubi-r43288-4dd455c771-squashfs-sysupgrade.itb. The number after the "r" counts the commits of the tree, so
+// a larger number is a newer firmware; the tag and the title of the release
+// are free text. The device token is derived from /tmp/sysinfo/board_name
+// (non-alphanumeric -> "_"), or taken from UCI fwupdate.main.device_match.
 //
 //   fwupdate status              what is known, as JSON
-//   fwupdate check               ask GitHub for the latest release
+//   fwupdate check               ask GitHub for the latest release for this model
 //   fwupdate download            fetch and verify the image of that release
 //   fwupdate cancel              stop a running download
 //   fwupdate verify              check the downloaded image before installing
@@ -28,6 +31,7 @@ const CHECK_FILE = STATE_DIR + '/check.json';
 const DOWNLOAD_FILE = STATE_DIR + '/download.json';
 const IMAGE = STATE_DIR + '/firmware.bin';
 const DEFAULT_REPO = 'uioprr/ponwrt';
+const MAX_RELEASES = 100;
 const CHECK_INTERVAL = 86400;
 const RETRY_INTERVAL = 3600;
 
@@ -41,7 +45,54 @@ function config() {
 		api_url: s.api_url,
 		mirror: s.mirror,
 		proxy: s.proxy,
+		device_match: s.device_match ? trim(s.device_match) : '',
 		ignore: s.ignore
+	};
+}
+
+// board_name ("youhua,pt1500-h01-2p5g") -> "youhua_pt1500_h01_2p5g"
+function normalize_token(s) {
+	let v = replace(lc(s || ''), /[^a-z0-9]+/g, '_');
+
+	return replace(replace(v, /^_+/, ''), /_+$/, '');
+}
+
+function read_first_line(path) {
+	let lines = split(fs.readfile(path) || '', '\n');
+
+	return length(lines) ? trim(lines[0]) : '';
+}
+
+// Only the sysupgrade image built for this board of this repository counts:
+//   ponwrt-<device>-<revision>-squashfs-sysupgrade.itb
+function local_revision(name, dev) {
+	let m = match(name || '', /^ponwrt-([a-z0-9_]+)-(r[0-9]+(\+[0-9]+)?-[0-9a-f]+)-squashfs-sysupgrade\.itb$/);
+
+	if (!m || !length(dev.keys))
+		return null;
+
+	for (let k in dev.keys)
+		if (m[1] == k)
+			return m[2];
+
+	return null;
+}
+
+function device_model(cfg) {
+	if (cfg.device_match) {
+		let key = normalize_token(cfg.device_match);
+
+		return { display: cfg.device_match, source: 'manual', keys: key ? [ key ] : [] };
+	}
+
+	let board = read_first_line('/tmp/sysinfo/board_name');
+	let model = read_first_line('/tmp/sysinfo/model');
+	let key = normalize_token(board);
+
+	return {
+		display: board || model || '',
+		source: 'auto',
+		keys: key ? [ key ] : []
 	};
 }
 
@@ -121,29 +172,13 @@ function curl(cfg, args) {
 	return err;
 }
 
-// board_name, e.g. youhua,pt1500-h01-2p5g -> youhua_pt1500_h01_2p5g
-function device_token() {
-	let name = trim(fs.readfile('/tmp/sysinfo/board_name') || '');
-
-	if (!name)
-		return null;
-
-	return replace(name, /[^a-z0-9]+/gi, '_');
-}
-
-// Only the sysupgrade image built for this board of this repository counts.
-function local_revision(name) {
-	let dev = device_token();
-	let m = match(name || '', /^ponwrt-([a-z0-9_]+)-(r[0-9]+(\+[0-9]+)?-[0-9a-f]+)-squashfs-sysupgrade\.itb$/);
-
-	return (dev && m && m[1] == dev) ? m[2] : null;
-}
-
-function release_image(rel) {
+// Exactly one matching sysupgrade image per release; otherwise refuse.
+function release_image(rel, dev) {
 	let found = null;
 
 	for (let a in rel.assets || []) {
-		let rev = local_revision(a.name);
+		let name = a.name || '';
+		let rev = local_revision(name, dev);
 
 		if (!rev)
 			continue;
@@ -157,7 +192,7 @@ function release_image(rel) {
 			return null;
 
 		found = {
-			name: a.name,
+			name: name,
 			url: a.browser_download_url,
 			size: a.size,
 			sha256: sha256[1],
@@ -168,36 +203,85 @@ function release_image(rel) {
 	return found;
 }
 
-function check() {
-	let cfg = config();
-	let url = cfg.api_url || sprintf('https://api.github.com/repos/%s/releases/latest', cfg.repo);
-	let out = STATE_DIR + '/release.json';
+function fetch_releases(cfg) {
+	let out = STATE_DIR + '/releases.json';
+	let url = cfg.api_url || sprintf('https://api.github.com/repos/%s/releases?per_page=%d',
+		cfg.repo, MAX_RELEASES);
 	let err = curl(cfg, [ '--connect-timeout', '10', '--max-time', '20',
 		'-H', 'Accept: application/vnd.github+json', '-o', out, url ]);
-	let rel = err ? null : read_json(out);
+	let body = err ? null : read_json(out);
 
 	fs.unlink(out);
 
-	if (!err && type(rel) != 'object')
-		err = 'GitHub sent something that is not a release';
+	if (err)
+		return { error: err, releases: [] };
 
-	if (!err && !device_token())
-		err = 'Unknown board; refusing firmware update';
+	if (type(body) == 'array')
+		return { error: null, releases: body };
 
-	let result = { time: time(), error: err, release: null };
+	if (type(body) == 'object')
+		return { error: null, releases: [ body ] };
 
-	if (!err)
-		result.release = {
-			tag: rel.tag_name,
-			name: rel.name || rel.tag_name,
-			url: rel.html_url,
-			published: rel.published_at,
-			notes: rel.body,
-			image: release_image(rel)
-		};
+	return { error: 'GitHub sent something that is not a release', releases: [] };
+}
 
-	if (!err && !result.release.image)
-		result.error = 'No unique valid sysupgrade image for this board';
+function check() {
+	let cfg = config();
+	let dev = device_model(cfg);
+	let prev = read_json(CHECK_FILE) || {};
+	let keep_prev = !prev.error && prev.model == dev.display && prev.model_source == dev.source;
+	let result = {
+		time: time(),
+		error: null,
+		notice: null,
+		release: keep_prev ? prev.release : null,
+		model: dev.display,
+		model_source: dev.source
+	};
+
+	if (!length(dev.keys)) {
+		result.error = cfg.device_match
+			? 'device_match has no usable characters; set a device token in /etc/config/fwupdate'
+			: 'Cannot determine the board name; set device_match in /etc/config/fwupdate';
+		write_json(CHECK_FILE, result);
+
+		return result;
+	}
+
+	let res = fetch_releases(cfg);
+
+	if (res.error) {
+		result.error = res.error;
+	}
+	else {
+		let best = null;
+
+		for (let rel in res.releases) {
+			if (rel.draft || rel.prerelease)
+				continue;
+
+			let img = release_image(rel, dev);
+
+			if (!img || !img.parsed)
+				continue;
+
+			if (!best || img.parsed.count > best.image.parsed.count)
+				best = {
+					tag: rel.tag_name,
+					name: rel.name || rel.tag_name,
+					url: rel.html_url,
+					published: rel.published_at,
+					notes: rel.body,
+					image: img
+				};
+		}
+
+		if (best)
+			result.release = best;
+		else
+			result.notice = sprintf('No firmware for device "%s" found in the latest %d releases',
+				dev.display, length(res.releases));
+	}
 
 	write_json(CHECK_FILE, result);
 
@@ -230,10 +314,16 @@ function download_state() {
 // What the overview and the update page show.
 function status() {
 	let cfg = config();
+	let dev = device_model(cfg);
 	let fw = running_firmware();
 	let chk = read_json(CHECK_FILE);
-	let img = chk?.release?.image;
 	let update = 'unknown';
+
+	// A cached release checked for another model or keyword must not be offered.
+	if (chk && (chk.model != dev.display || chk.model_source != dev.source))
+		chk = null;
+
+	let img = chk?.release?.image;
 
 	if (!chk?.release)
 		update = 'unchecked';
@@ -249,9 +339,13 @@ function status() {
 	return {
 		firmware: fw,
 		auto_check: cfg.auto_check,
+		device_match: cfg.device_match,
+		model: dev.display,
+		model_source: dev.source,
 		ignore: cfg.ignore,
 		checked: chk?.time,
 		error: chk?.error,
+		notice: chk?.notice,
 		release: chk?.release,
 		update,
 		download: download_state()
@@ -280,17 +374,18 @@ function sha256(path) {
 
 function download() {
 	let cfg = config();
+	let dev = device_model(cfg);
 	let img = read_json(CHECK_FILE)?.release?.image;
 	let cur = download_state();
 
 	if (cur.state == 'downloading' || cur.state == 'verifying')
 		return 'A download is already running';
 
-	if (!local_revision(img?.name))
-		return 'No unique image for this board';
-
 	if (!img?.url || !img?.sha256)
 		return 'The latest release has no image with a revision and a SHA-256 digest';
+
+	if (!local_revision(img?.name, dev))
+		return 'The release image does not match this device';
 
 	if (cur.state == 'ready' && cur.sha256 == img.sha256)
 		return null;
@@ -366,15 +461,14 @@ function cancel() {
 
 // The image must still be the one the release names, and sysupgrade must accept it.
 function verify() {
+	let dev = device_model(config());
 	let st = download_state();
 
 	if (st.state != 'ready')
 		return 'No downloaded image';
 
-	let img = read_json(CHECK_FILE)?.release?.image;
-
-	if (!local_revision(st.name) || st.name != img?.name || st.sha256 != img?.sha256)
-		return 'Image does not match this board or release';
+	if (!st.name || !local_revision(st.name, dev))
+		return 'The downloaded image does not match this device';
 
 	if (sha256(IMAGE) != st.sha256)
 		return 'The downloaded image has changed since it was verified';

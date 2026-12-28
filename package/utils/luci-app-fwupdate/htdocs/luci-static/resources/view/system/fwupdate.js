@@ -53,6 +53,9 @@ function formatTime(t) {
 function updateText(st) {
 	var img = st.release && st.release.image;
 
+	if (st.notice)
+		return st.notice;
+
 	switch (st.update) {
 	case 'available':
 		return _('A newer firmware is available: %s.').format(img.parsed.revision);
@@ -111,15 +114,15 @@ return view.extend({
 		ui.showModal(_('Install firmware %s').format(img.parsed.revision), [
 			E('p', _('The router downloads %s (%1024.2mB) from GitHub, checks its SHA-256 against the release and installs it into the other firmware slot. It then restarts into the new firmware. Do not switch the router off while it does this.').format(img.name, img.size)),
 			E('p', E('label', {}, [ keep, ' ', _('Keep settings and retain the current configuration') ])),
-			E('div', { 'class': 'right' }, [
-				E('button', { 'class': 'btn cbi-button cbi-button-neutral', 'click': ui.hideModal }, _('Cancel')),
-				' ',
+			E('div', { 'class': 'button-row' }, [
+				E('button', { 'type': 'button', 'class': 'btn cbi-button cbi-button-neutral', 'click': ui.hideModal }, _('Cancel')),
 				E('button', {
+					'type': 'button',
 					'class': 'btn cbi-button cbi-button-action important',
 					'click': ui.createHandlerFn(this, function() { return this.doDownload(keep.checked); })
 				}, _('Download and install'))
 			])
-		]);
+		], 'cbi-modal');
 	},
 
 	doDownload: function(keep) {
@@ -128,8 +131,9 @@ return view.extend({
 
 		ui.showModal(_('Downloading firmware…'), [
 			progress,
-			E('div', { 'class': 'right' }, [
+			E('div', { 'class': 'button-row' }, [
 				E('button', {
+					'type': 'button',
 					'class': 'btn cbi-button cbi-button-neutral',
 					'click': ui.createHandlerFn(this, function() {
 						stopped = true;
@@ -137,7 +141,7 @@ return view.extend({
 					})
 				}, _('Cancel'))
 			])
-		]);
+		], 'cbi-modal');
 
 		var poll = L.bind(function(st) {
 			var dl = st.download || {};
@@ -171,7 +175,7 @@ return view.extend({
 	doUpgrade: function(keep) {
 		ui.showModal(_('Installing firmware…'), [
 			E('p', { 'class': 'spinning' }, _('Checking the image…'))
-		]);
+		], 'cbi-modal');
 
 		return callUpgrade(keep).then(function(res) {
 			if (res.result !== 0) {
@@ -182,12 +186,12 @@ return view.extend({
 
 			ui.showModal(_('Installing firmware…'), [
 				E('p', { 'class': 'spinning' }, _('The system is flashing now. DO NOT POWER OFF THE DEVICE! Wait a few minutes before you try to reconnect. It might be necessary to renew the address of your computer to reach the device again, depending on your settings.'))
-			]);
+			], 'cbi-modal');
 
 			if (keep)
 				ui.awaitReconnect(window.location.host);
 			else
-				ui.awaitReconnect('192.168.5.1', 'immortalwrt.lan');
+				ui.awaitReconnect(window.location.host, '192.168.5.1', '192.168.1.1', 'immortalwrt.lan');
 		}).catch(function(err) {
 			ui.hideModal();
 			ui.addNotification(null, E('p', _('The firmware was not installed: %s').format(err.message || err)), 'danger');
@@ -200,6 +204,7 @@ return view.extend({
 		var fw = st.firmware || {};
 		var rows = [
 			[ _('Running firmware'), fw.description || fw.revision || '–' ],
+			[ _('Device model'), st.model || '–' ],
 			[ _('Last check'), st.checked ? formatTime(st.checked) : _('never') ]
 		];
 
@@ -216,6 +221,7 @@ return view.extend({
 
 		var actions = [
 			E('button', {
+				'type': 'button',
 				'class': 'btn cbi-button cbi-button-action',
 				'click': ui.createHandlerFn(this, 'handleCheck')
 			}, _('Check now'))
@@ -223,17 +229,20 @@ return view.extend({
 
 		if (st.update == 'available' || st.update == 'ignored')
 			actions.push(' ', E('button', {
+				'type': 'button',
 				'class': 'btn cbi-button cbi-button-positive important',
 				'click': ui.createHandlerFn(this, 'handleInstall', st)
 			}, _('Download and install…')));
 
 		if (st.update == 'available')
 			actions.push(' ', E('button', {
+				'type': 'button',
 				'class': 'btn cbi-button cbi-button-neutral',
 				'click': ui.createHandlerFn(this, 'handleIgnore', img.parsed.revision)
 			}, _('Do not remind me of this version')));
 		else if (st.update == 'ignored')
 			actions.push(' ', E('button', {
+				'type': 'button',
 				'class': 'btn cbi-button cbi-button-neutral',
 				'click': ui.createHandlerFn(this, 'handleIgnore', null)
 			}, _('Remind me again')));
@@ -267,6 +276,10 @@ return view.extend({
 			_('Check once a day. When this is off, the router only checks when you press "Check now".'));
 		o.default = '1';
 		o.rmempty = false;
+
+		o = s.option(form.Value, 'device_match', _('Device model keyword'),
+			_('Only firmware images whose name contains this keyword are considered. Leave empty to auto-detect from /tmp/sysinfo/board_name and /tmp/sysinfo/model.'));
+		o.placeholder = data[0].model || '–';
 
 		o = s.option(form.Value, 'repo', _('GitHub repository'));
 		o.placeholder = 'cnjn/immortalwrt';
